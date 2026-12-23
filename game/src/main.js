@@ -45,10 +45,11 @@ let fireworks = [];           // {z, x, target}
 let particles = [];
 let finishedAt = null;
 let finalRank = null;
+let finalRows = null;
 
 const player = {
   racer: RACERS[0], item: null, boostT: 0, shieldT: 0, spinT: 0,
-  drift: 0, driftDir: 0, steerVis: 0, distance: 0,
+  drift: 0, driftDir: 0, steerVis: 0, distance: 0, graceT: 0,
 };
 
 const rivals = RACERS.slice(1).map((racer, i) => ({
@@ -75,7 +76,7 @@ function placeGrid() {
     r.z = wrapZ((START_SEG + 6 + (3 - row) * 3) * SEG_LEN);
     r.x = col === 0 ? -0.42 : 0.42;
     r.speed = 0; r.lap = 1; r.distance = r.z - START_SEG * SEG_LEN;
-    r.spinT = 0; r.boostT = 0; r.finished = false;
+    r.spinT = 0; r.boostT = 0; r.finished = false; r.itemT = 5 + Math.random() * 8;
   });
   position = START_SEG * SEG_LEN;
   playerX = 0.42;
@@ -170,7 +171,8 @@ function useItem() {
 
 function spinKart(k, isPlayer) {
   if (isPlayer && player.shieldT > 0) {
-    player.shieldT = 0; say('SHIELD POPPED!', 1.4); beep(500, 0.2, 'triangle', 0.06);
+    player.shieldT = 0; player.graceT = 2;
+    say('SHIELD POPPED!', 1.4); beep(500, 0.2, 'triangle', 0.06);
     return;
   }
   k.spinT = 1.7;
@@ -223,8 +225,10 @@ function update(dt) {
   playerX = Math.max(-2.3, Math.min(2.3, playerX));
 
   // throttle
+  if (player.graceT > 0) player.graceT -= dt;
   if (player.spinT > 0) {
     player.spinT -= dt;
+    if (player.spinT <= 0) player.graceT = 1.6;  // roll clear of the slick
     speed = Math.max(0, speed - BRAKE * 0.7 * dt);
   } else if (keys.ArrowUp || keys.KeyW || state === 'finish') {
     speed = Math.min(maxNow, speed + ACCEL * (player.boostT > 0 ? 1.8 : 1) * dt);
@@ -243,7 +247,7 @@ function update(dt) {
   const oldPos = position;
   position = wrapZ(position + speed * dt);
   player.distance += speed * dt;
-  if (oldPos > track.length - SEG_LEN * 4 && position < SEG_LEN * 4 && speed > 0) {
+  if (state === 'race' && oldPos > track.length - SEG_LEN * 4 && position < SEG_LEN * 4 && speed > 0) {
     if (lap >= TOTAL_LAPS) finishRace();
     else {
       lap++;
@@ -305,7 +309,7 @@ function updatePickups(dt) {
 function updateHazards(dt) {
   // soap slicks
   for (const s of slicks) {
-    if (Math.abs(wrapDelta(s.z, position)) < SEG_LEN * 0.8 && Math.abs(playerX - s.x) < 0.3 && player.spinT <= 0)
+    if (Math.abs(wrapDelta(s.z, position)) < SEG_LEN * 0.8 && Math.abs(playerX - s.x) < 0.3 && player.spinT <= 0 && player.graceT <= 0)
       spinKart(player, true);
     for (const r of rivals)
       if (Math.abs(wrapDelta(s.z, r.z)) < SEG_LEN * 0.8 && Math.abs(r.x - s.x) < 0.3 && r.spinT <= 0)
@@ -349,6 +353,10 @@ function finishRace() {
   state = 'finish'; stateT = 0;
   finishedAt = raceTime;
   finalRank = rankOf();
+  finalRows = [
+    { name: 'YOU', body: player.racer.body, d: player.distance, me: true },
+    ...rivals.map(r => ({ name: r.racer.name, body: r.racer.body, d: r.distance, me: false })),
+  ].sort((a, b) => b.d - a.d);
   lastLap = raceTime - lapStart;
   if (!bestLap || lastLap < bestLap) bestLap = lastLap;
   say(finalRank === 1 ? '🏆 YOU WIN THE CUP!' : `FINISHED ${ordinal(finalRank).toUpperCase()}`, 4);
@@ -827,10 +835,7 @@ function drawTitle(now) {
 }
 
 function drawResults(now) {
-  const rows = [
-    { name: 'YOU', body: player.racer.body, d: player.distance, me: true },
-    ...rivals.map(r => ({ name: r.racer.name, body: r.racer.body, d: r.distance, me: false })),
-  ].sort((a, b) => b.d - a.d);
+  const rows = finalRows || [];
   plate(W / 2 - 270, 96, 540, 368, 0.84);
   ctx.textAlign = 'center';
   ctx.fillStyle = '#ffd23f'; ctx.font = '900 44px system-ui';
